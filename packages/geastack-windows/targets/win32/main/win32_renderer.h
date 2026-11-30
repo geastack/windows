@@ -32,7 +32,7 @@ public:
 	// never evicts another pane's widgets.
 	void syncPanes(const std::vector<HWND> &panes, const std::vector<int> &rootNodeIds);
 
-	// Drops every widget (app teardown / resident switch).
+	// Drops every widget (app teardown).
 	void teardown();
 
 	// The widget currently rendering `nodeId`, or nullptr.
