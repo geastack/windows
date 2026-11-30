@@ -9,6 +9,7 @@
 #include "display.h"
 #include "host/timers.h"
 #include "platform/prerender_worker.h"
+#include "platform/prerender_capture.h"
 #if __has_include("platform/prerender_video.h")
 #include "platform/prerender_video.h"
 #define GEA_WIN32_PRERENDER_VIDEO 1
@@ -40,16 +41,18 @@ void writePrerenderPng(const Request &request)
 {
 	// Built-in GDI+ PNG encoder. A bitmap over memory requires no HWND or DC.
 	constexpr CLSID pngEncoder{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+	const auto region = platform::prerender::prepareCaptureRegion(
+	    request.width, request.height, request.selector, request.transparent);
 	const auto *canvas = platform::display::Display::canvas();
 	const auto *source = canvas->pixels();
 	const int stride = canvas->strideBytes() / sizeof(*source);
-	std::vector<std::uint8_t> bgra(static_cast<std::size_t>(request.width) * request.height * 4);
+	std::vector<std::uint8_t> bgra(static_cast<std::size_t>(region.width) * region.height * 4);
 	auto *target = bgra.data();
 
-	for (int y = 0; y < request.height; ++y) {
-		for (int x = 0; x < request.width; ++x) {
+	for (int y = 0; y < region.height; ++y) {
+		for (int x = 0; x < region.width; ++x) {
 			int r, g, b, a;
-			framework::graphics::pixel::unpackNative8(source[static_cast<std::size_t>(y) * stride + x], &r, &g, &b, &a);
+			framework::graphics::pixel::unpackNative8(source[static_cast<std::size_t>(y + region.y) * stride + x + region.x], &r, &g, &b, &a);
 			*target++ = static_cast<std::uint8_t>(b);
 			*target++ = static_cast<std::uint8_t>(g);
 			*target++ = static_cast<std::uint8_t>(r);
@@ -57,7 +60,7 @@ void writePrerenderPng(const Request &request)
 		}
 	}
 
-	Gdiplus::Bitmap bitmap(request.width, request.height, request.width * 4, PixelFormat32bppARGB, bgra.data());
+	Gdiplus::Bitmap bitmap(region.width, region.height, region.width * 4, PixelFormat32bppARGB, bgra.data());
 	if (bitmap.Save(toWide(request.out).c_str(), &pngEncoder, nullptr) != Gdiplus::Ok) {
 		throw std::runtime_error("Could not write the PNG");
 	}

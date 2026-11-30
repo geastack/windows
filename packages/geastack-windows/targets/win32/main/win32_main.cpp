@@ -59,7 +59,9 @@ extern "C" int gea_embedded_now_ms(void);
 
 namespace gea::win32 {
 void installWifiDriver();
+#if GEA_GEAOS
 void installAppLauncherPlatform(const char *currentAppId);
+#endif
 std::string &storageAppId();
 // Optional per-app storage bridge for the compiler runtime's localStorage
 // table (compiled into the generated unit when present; weak so the smoke
@@ -643,7 +645,9 @@ bool boot()
 	g_booted = true;
 	gea::win32::installWifiDriver();
 	gea::win32::registerFontDirectory(resourcesDirectory() + L"\\Fonts");
+#if GEA_GEAOS
 	gea::win32::installAppLauncherPlatform(GEA_WINDOWS_APP_ID);
+#endif
 	gea::win32::storageAppId() = GEA_WINDOWS_APP_ID;
 	// Windows storage needs no mount operation.
 	gea::platform::storage::setMountProvider([]() -> bool { return true; });
