@@ -19,6 +19,7 @@
 #include "css/engine.h"
 #include "display.h"
 #include "host/storage.h"
+#include "host/system.h"
 #include "platform/file_cache.h"
 #include "services/storage_service.h"
 #include "ui/document.h"
@@ -59,9 +60,6 @@ extern "C" int gea_embedded_now_ms(void);
 
 namespace gea::win32 {
 void installWifiDriver();
-#if GEA_GEAOS
-void installAppLauncherPlatform(const char *currentAppId);
-#endif
 std::string &storageAppId();
 // Optional per-app storage bridge for the compiler runtime's localStorage
 // table (compiled into the generated unit when present; weak so the smoke
@@ -645,9 +643,8 @@ bool boot()
 	g_booted = true;
 	gea::win32::installWifiDriver();
 	gea::win32::registerFontDirectory(resourcesDirectory() + L"\\Fonts");
-#if GEA_GEAOS
-	gea::win32::installAppLauncherPlatform(GEA_WINDOWS_APP_ID);
-#endif
+	// A system shell linked into the app learns which app this is.
+	gea::host::system::start(GEA_WINDOWS_APP_ID);
 	gea::win32::storageAppId() = GEA_WINDOWS_APP_ID;
 	// Windows storage needs no mount operation.
 	gea::platform::storage::setMountProvider([]() -> bool { return true; });
@@ -955,6 +952,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 	}
 	auto nextFrame = std::chrono::steady_clock::now();
 	MSG message{};
+	bool firstFrameDone = false;  // tells a system shell this app is up
 	while (g_running) {
 		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
 			if (message.message == WM_QUIT) {
@@ -966,6 +964,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 			DispatchMessageW(&message);
 		}
 		if (!g_running) break;
+		// A system shell may ask this app to leave (like a closed window), or
+		// hold it off screen while another app is shown.
+		if (gea::host::system::wantsQuit()) break;
+		if (gea::host::system::idle(firstFrameDone)) {
+			Sleep(20);
+			continue;
+		}
 		// Presentation-paced frames: one after another, idle while minimized.
 		if (gea::win32::framePacing() == GEA_WIN32_FRAME_PACING_PRESENT) {
 			if (IsIconic(g_window)) {
@@ -974,12 +979,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 			}
 			g_frameRequested = false;
 			tick();
+			firstFrameDone = true;
 			continue;
 		}
 		const auto now = std::chrono::steady_clock::now();
 		if (now >= nextFrame || g_frameRequested) {
 			g_frameRequested = false;
 			tick();
+			firstFrameDone = true;
 			nextFrame = std::max(nextFrame + std::chrono::microseconds(g_frameIntervalUs), now - std::chrono::microseconds(g_frameIntervalUs));
 			if (nextFrame < now) nextFrame = now + std::chrono::microseconds(g_frameIntervalUs);
 			continue;
