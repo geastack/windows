@@ -238,8 +238,8 @@ BoxPaint boxFor(const Node &node, int nodeId, const Materialization &materializa
 	} else if (node.style.has_bg) {
 		box.fill = colorFromStyle(node.style.bg_color, node.style.bg_alpha);
 	}
-	if (node.style.border_width > 0) {
-		box.borderWidth = std::max(1, toDevice(node.style.border_width));
+	if (const int uniformWidth = gea::embedded::ui::uniformBorderWidth(node.style); uniformWidth > 0) {
+		box.borderWidth = std::max(1, toDevice(uniformWidth));
 		box.border = colorFromStyle(node.style.border_color, node.style.border_alpha);
 	}
 	resolveRadii(node, deviceWidth, deviceHeight, box.radius);
@@ -684,7 +684,7 @@ void hashNode(Hasher &hasher, const Node &node, int nodeId, const Materializatio
 	hasher.value(s.has_bg);
 	hasher.value(s.bg_color);
 	hasher.value(s.bg_alpha);
-	hasher.value(s.border_width);
+	hasher.value(gea::embedded::ui::uniformBorderWidth(s));
 	hasher.value(s.border_color);
 	hasher.value(s.border_alpha);
 	hasher.bytes(s.border_radius, sizeof(s.border_radius));

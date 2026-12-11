@@ -101,9 +101,10 @@ keydown events; native scrolling and wheel routing; DPI scaling; dark mode;
 window resize; the split shell with draggable dividers and a toolbar.
 
 Implemented platform hooks: WinHTTP fetch, XAudio2 audio, file-backed localStorage,
-private font registration, battery status. A GeaOS build (`GEA_GEAOS=1`) adds
-the GeaOS sources and the Windows app host (`main/win32_app_platform.cpp`); a
-single app never compiles or depends on `@geastack/geaos`.
+private font registration, battery status. The main loop calls the
+system-shell hooks of `host/system.h` (start, idle, wantsQuit). They do nothing
+unless the app links a shell through its own `gea.nativeSources`, so a single
+app runs alone.
 
 Stubbed: IMU (flat), embedded memory diagnostics (zeros), BLE (no driver).
 CSS rotate / blur / box-shadow are not representable with child windows and are

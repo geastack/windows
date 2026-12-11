@@ -97,13 +97,6 @@ const geaCore = process.env.GEA_CORE || resolvePackage('@geastack/core')
 const geaHost = process.env.GEA_HOST_DIR || resolvePackage('@geastack/host', { siblings: [path.join(geaCore, '../host')] })
 const geaEngine = process.env.GEA_ENGINE_DIR || resolvePackage('@geastack/engine', { siblings: [path.join(geaCore, '../engine')] })
 const geaElements = process.env.GEA_ELEMENTS_DIR || resolvePackage('@geastack/elements', { siblings: [path.join(geaCore, '../elements')] })
-// GeaOS is its own product: a single app never compiles or depends on it. Only
-// a GeaOS build (GEA_GEAOS=1) resolves the package and adds its sources, the
-// GEA_GEAOS define and this target's app host (main/win32_app_platform.cpp).
-const geaosBuild = process.env.GEA_GEAOS === '1'
-const geaGeaos = geaosBuild
-  ? process.env.GEA_GEAOS_PACKAGE_DIR || resolvePackage('@geastack/geaos', { siblings: [path.join(geaCore, '../geaos')] })
-  : ''
 // GEA_COMPILER_DIR is the name the CLI exports to every target build (and the one the
 // other targets read); GEA_COMPILER is this script's older spelling, still honoured.
 const geaCompiler = process.env.GEA_COMPILER_DIR || process.env.GEA_COMPILER || resolvePackage('@geastack/compiler')
@@ -127,7 +120,6 @@ const frameworkEnv = {
   GEA_HOST_DIR: geaHost,
   GEA_ENGINE_DIR: geaEngine,
   GEA_ELEMENTS_DIR: geaElements,
-  ...(geaosBuild ? { GEA_GEAOS_PACKAGE_DIR: geaGeaos } : {}),
 }
 
 function manifestQuery(query) {
@@ -485,7 +477,6 @@ const includeDirs = [
   generatedDir,
   path.join(geaCompiler, 'src', 'targets', 'cpp', 'runtime'),
   ...manifestQuery('include-flags').map((flagText) => flagText.replace(/^-I/, '')),
-  ...(geaosBuild ? manifestQuery('geaos-include-flags').map((flagText) => flagText.replace(/^-I/, '')) : []),
 ]
 if (appDir) includeDirs.push(appDir, path.join(appDir, 'native'))
 for (const entry of nativePackages) includeDirs.push(...entry.includeDirs)
@@ -509,12 +500,10 @@ const cxxSources = [
   path.join(geaCore, 'gea_app_entry.cpp'),
   path.join(geaCore, 'prerender_worker.cpp'),
 ]
-if (geaosBuild) cxxSources.push(...manifestQuery('geaos-cxx-sources'))
 cxxSources.push(
   ...fs
     .readdirSync(path.join(targetDir, 'main'))
     .filter((name) => name.endsWith('.cpp') && name !== 'win32_smoke_app.cpp')
-    .filter((name) => geaosBuild || name !== 'win32_app_platform.cpp')
     .map((name) => path.join(targetDir, 'main', name)),
 )
 if (nativeBridgeActive) {
@@ -689,7 +678,6 @@ const defines = [
   // COFF note where the source lists are assembled).
   '/DGEA_LINKED_HOOK_DEFAULTS=1',
   ...(generatedParallelRuntime ? ['/DGEA_RUNTIME_PARALLEL=1'] : []),
-  ...(geaosBuild ? ['/DGEA_GEAOS=1'] : []),
 ]
 defines.push(...nativeDefineFlags({ nativePackages, runtimeProviders }))
 if (prerenderRgba) {
@@ -731,7 +719,7 @@ const cFlags = ['/DGEA_EMBEDDED_GIF_C_API', ...commonFlags]
 const includeFlags = includeDirs.map((dir) => `/I${dir}`)
 
 function objectPathFor(source, suffix) {
-  const relativeRoots = [targetDir, generatedDir, geaCore, geaHost, geaEngine, geaElements, geaGeaos, appDir].filter(Boolean)
+  const relativeRoots = [targetDir, generatedDir, geaCore, geaHost, geaEngine, geaElements, appDir].filter(Boolean)
   let relative = source
   for (const root of relativeRoots) {
     if (path.resolve(source).startsWith(path.resolve(root))) {
