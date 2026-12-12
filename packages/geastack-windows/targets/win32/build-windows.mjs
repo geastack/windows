@@ -715,6 +715,10 @@ const commonFlags = [
   ...defines,
 ]
 const cxxFlags = ['/std:c++20', '/Zc:__cplusplus', '/permissive-', ...commonFlags]
+// Vectorize independent products, but add in source order and round twice.
+// Give the generated PCH the same floating-point mode as every consumer.
+// Hand-written native code (including DSP) retains its own contraction policy.
+const generatedCxxFlags = [...cxxFlags, '/clang:-ffp-contract=off', '/clang:-mllvm', '/clang:-force-ordered-reductions=true']
 const cFlags = ['/DGEA_EMBEDDED_GIF_C_API', ...commonFlags]
 const includeFlags = includeDirs.map((dir) => `/I${dir}`)
 
@@ -788,9 +792,8 @@ for (const source of cSources) {
 }
 for (const source of cxxSources) {
   const object = objectPathFor(source, '.cxx')
-  compileUnits.push({ source, object, flags: cxxFlags, kind: 'cxx' })
+  compileUnits.push({ source, object, flags: isGenerated(source) ? generatedCxxFlags : cxxFlags, kind: 'cxx' })
 }
-const objects = compileUnits.map((unit) => unit.object)
 
 // The generated program's header (geatsc-header.txt's program=, e.g. main.hpp) holds every
 // declaration of the program and the compiler runtime: megabytes that each generated unit
@@ -819,14 +822,20 @@ if ((process.env.GEA_WINDOWS_PCH ?? (nativeSettings.pch === false ? '0' : '1')) 
       const source = path.join(buildDir, 'gea-program-pch.cpp')
       if (!fs.existsSync(source) || fs.readFileSync(source, 'utf8') !== `${include}\n`) fs.writeFileSync(source, `${include}\n`)
       const pch = path.join(buildDir, 'gea-program.pch')
-      const unit = { source, object: path.join(buildDir, 'gea-program-pch.cxx.obj'), flags: cxxFlags, kind: 'cxx', extraFlags: [`/Yc${header}`, `/Fp${pch}`] }
+      const unit = { source, object: path.join(buildDir, 'gea-program-pch.cxx.obj'), flags: generatedCxxFlags, kind: 'cxx', extraFlags: [`/Yc${header}`, `/Fp${pch}`] }
       compileUnits.unshift(unit)
-      objects.unshift(unit.object)
       for (const user of users) user.extraFlags = [`/Yu${header}`, `/Fp${pch}`]
       programPch = { unit, pch, users: new Set(users) }
     }
   }
 }
+
+// The runtime header declares gea_program_memory_retiring weakly in every
+// consumer, including the PCH. On COFF each weak reference brings its own
+// fallback alias. Resolve the host implementation before reading any of them.
+const memorySource = path.join(targetDir, 'main', 'win32_memory.cpp')
+const memoryUnit = compileUnits.find((unit) => unit.source === memorySource)
+const objects = [memoryUnit.object, ...compileUnits.filter((unit) => unit !== memoryUnit).map((unit) => unit.object)]
 
 function compileCommand(unit) {
   const depfile = `${unit.object}.d`
@@ -1032,6 +1041,8 @@ const linkArgs = [
   // stated with it): the Gea runtime keeps no fact about a callable behind its
   // entry's address.
   ...(debugInfo ? ['/debug', '/opt:ref', '/opt:icf'] : []),
+  // ThinLTO runs LLVM's vectorizer in the linker as well.
+  ...(nativeSettings.lto === 'thin' ? ['/mllvm:-force-ordered-reductions=true'] : []),
   ...(nativeSettings.lto === 'thin' && nativeSettings.ltoJobs > 0 ? [`/opt:lldltojobs=${nativeSettings.ltoJobs}`] : []),
   ...(ltoCache ? [`/lldltocache:${ltoCache}`] : []),
   ...(resourceObject ? [resourceObject] : ['/manifest:embed', `/manifestinput:${manifestPath}`]),
