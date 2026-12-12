@@ -7,6 +7,14 @@
 #include <cstring>
 #include <limits>
 
+// The Win32 host links its program into the executable for the lifetime
+// of the process. It never unmaps a program image or retires a program heap.
+// Answer once for the host so COFF objects agree on this optional hook.
+extern "C" bool gea_program_memory_retiring(const void *)
+{
+	return false;
+}
+
 namespace gea::framework::memory {
 
 namespace {
