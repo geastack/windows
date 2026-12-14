@@ -71,13 +71,13 @@
     "access": "public"
   },
   "dependencies": {
-    "@geastack/compiler": "^1.0.96",
-    "@geastack/core": "^0.1.92",
+    "@geastack/compiler": "^1.0.98",
+    "@geastack/core": "^0.1.96",
     "@geastack/elements": "^0.1.10",
-    "@geastack/engine": "^0.1.60",
-    "@geastack/geatsc-plugin-gea": "^0.1.42",
+    "@geastack/engine": "^0.1.64",
+    "@geastack/geatsc-plugin-gea": "^0.1.43",
     "@geastack/geatsc-plugin-windows-native": "^0.1.4",
-    "@geastack/host": "^0.1.41"
+    "@geastack/host": "^0.1.43"
   },
   "scripts": {
     "prepublishOnly": "npm run build",
