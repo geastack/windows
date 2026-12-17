@@ -9,7 +9,7 @@
   "description": "Native Windows build target (Win32 desktop) and Windows SDK bindings for geastack apps.",
   "dependencies": {
     "@geastack/core": "^0.1.96",
-    "@geastack/compiler": "^1.0.98",
+    "@geastack/compiler": "^1.0.101",
     "@geastack/geatsc-plugin-gea": "^0.1.43"
   }
 }

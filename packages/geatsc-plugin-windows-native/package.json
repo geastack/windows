@@ -39,7 +39,7 @@
     "test": "node --test \"test/**/*.test.mjs\""
   },
   "peerDependencies": {
-    "@geastack/compiler": "^1.0.98",
+    "@geastack/compiler": "^1.0.101",
     "@geastack/windows": "^0.1.17"
   },
   "dependencies": {
