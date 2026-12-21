@@ -24,6 +24,14 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "./audio": {
+      "types": "./dist/audio.d.ts",
+      "default": "./dist/audio.js"
+    },
     "./Win32": {
       "types": "./generated/Win32.d.ts",
       "import": "./runtime/Win32.js"
@@ -78,6 +86,14 @@
     "@geastack/geatsc-plugin-gea": "^0.1.43",
     "@geastack/geatsc-plugin-windows-native": "^0.1.4",
     "@geastack/host": "^0.1.43"
+  },
+  "peerDependencies": {
+    "@geastack/native-webgl-angle": ">=0.1.30"
+  },
+  "peerDependenciesMeta": {
+    "@geastack/native-webgl-angle": {
+      "optional": true
+    }
   },
   "scripts": {
     "prepublishOnly": "npm run build",
