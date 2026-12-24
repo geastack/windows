@@ -12,5 +12,6 @@ namespace gea::win32 {
 std::vector<const gea_win32_host_extension *> &hostExtensions();
 // GEA_WIN32_FRAME_PACING_TIMER or GEA_WIN32_FRAME_PACING_PRESENT.
 int framePacing();
+bool surfaceOnly();
 
 }  // namespace gea::win32

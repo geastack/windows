@@ -13,6 +13,7 @@
 #include <timeapi.h>
 
 #include "win32_host_extensions.h"
+#include "win32_surface_thread.h"
 
 #include "app.h"
 #include "css/declarative.h"
@@ -94,19 +95,24 @@ struct WindowConfig {
 };
 
 HWND g_window = nullptr;
+// Set before the owner starts, unchanged until its message loop has joined.
+gea::win32::SurfaceThread *g_surface = nullptr;
+bool g_attached = false;
+constexpr UINT kSurfaceAppearance = WM_APP + 0x71;
+constexpr UINT kSurfaceBackground = WM_APP + 0x72;
 gea::win32::Widget *g_contentHost = nullptr;
 std::unique_ptr<gea::win32::GlassSplitShell> g_shell;
 HWND g_nativeRoot = nullptr;
 gea::win32::Toolbar *g_nativeToolbar = nullptr;
 std::function<void(const RECT &)> g_nativeLayout;
-double g_scale = 1.0;
+std::atomic<double> g_scale{1.0};
 // The client size the window was created for, in DIPs (window.json or GEA_WINDOWS_WIN_W/H).
 int g_requestedWidth = 0;
 int g_requestedHeight = 0;
-bool g_frameRequested = false;
-bool g_running = true;
+std::atomic<bool> g_frameRequested{false};
+std::atomic<bool> g_running{true};
 WindowConfig g_config;
-int g_frameIntervalUs = 16667;
+std::atomic<int> g_frameIntervalUs{16667};
 bool g_booted = false;
 
 // --- host extensions -------------------------------------------------------------
@@ -428,7 +434,7 @@ void updateScale()
 {
 	const UINT dpi = g_window ? GetDpiForWindow(g_window) : 96;
 	g_scale = dpi > 0 ? dpi / 96.0 : 1.0;
-	gea::win32::Renderer::instance().setScale(g_scale);
+	if (!g_surface) gea::win32::Renderer::instance().setScale(g_scale);
 }
 
 RECT clientRect()
@@ -541,8 +547,8 @@ void tick()
 	auto &tree = gea::embedded::ui::Tree::instance();
 	const int root = tree.mountedRoot();
 
-	// The CSS animation clock: scan once per mounted app, then tick.
-	{
+	// A surface-only app manages its own animation and presentation.
+	if (!gea::win32::surfaceOnly()) {
 		static bool scanned = false;
 		if (!scanned) {
 			scanned = true;
@@ -568,7 +574,7 @@ void tick()
 	if (g_nativeRoot || g_nativeLayout) {
 		layoutNativeChrome();
 		if (g_nativeLayout) g_nativeLayout(computeContentArea());
-	} else if (root >= 0) {
+	} else if (root >= 0 && !gea::win32::surfaceOnly()) {
 		if (g_shell) {
 			g_shell->layoutAndSync(clientRect(), g_scale);
 		} else {
@@ -637,6 +643,28 @@ void tick()
 
 // --- boot ------------------------------------------------------------------------
 
+bool attachHostExtensions()
+{
+	const RECT area = computeContentArea();
+	for (const auto *extension : hostExtensions()) {
+		if (extension->attach && !extension->attach(g_window, area, g_scale)) {
+			const std::string name = extension->name ? extension->name : "a host extension";
+			reportStartupFailure(gea::win32::toWide(name) + L" could not start; see the log for details.");
+			return false;
+		}
+	}
+	g_attached = true;
+	return true;
+}
+
+void detachHostExtensions()
+{
+	g_attached = false;
+	for (const auto *extension : hostExtensions()) {
+		if (extension->detach) extension->detach();
+	}
+}
+
 bool boot()
 {
 	if (g_booted) return true;
@@ -657,16 +685,9 @@ bool boot()
 	const RECT area = computeContentArea();
 	const int w = std::max(1, static_cast<int>(std::lround((area.right - area.left) / g_scale)));
 	const int h = std::max(1, static_cast<int>(std::lround((area.bottom - area.top) / g_scale)));
-	// Extensions attach before the top level runs: a program creates its
-	// rendering context while it initializes.
-	for (const auto *extension : hostExtensions()) {
-		if (extension->attach && !extension->attach(g_window, area, g_scale)) {
-			const std::string name = extension->name ? extension->name : "a host extension";
-			reportStartupFailure(gea::win32::toWide(name) + L" could not start; see the log for details.");
-			g_running = false;
-			return false;
-		}
-	}
+	// Surface extensions attached on the HWND owner, before it signalled ready.
+	if (!g_surface && !attachHostExtensions()) return false;
+	if (g_surface && g_surface->closing()) return true;
 	{
 		HostFrameScope hostFrame;
 		gea::framework::app::Application::init(w, h);
@@ -676,14 +697,14 @@ bool boot()
 	if (!hostExtensions().empty() && gea::embedded::ui::Tree::instance().mountedRoot() < 0 && g_contentHost) ShowWindow(g_contentHost->hwnd, SW_HIDE);
 
 	// A <glass-split> root swaps the flat content host for the split shell.
-	if (!g_nativeRoot && !g_nativeLayout) {
+	if (!gea::win32::surfaceOnly() && !g_nativeRoot && !g_nativeLayout) {
 		const int mountedRoot = gea::embedded::ui::Tree::instance().mountedRoot();
 		if (mountedRoot >= 0) {
 			g_shell = gea::win32::GlassSplitShell::create(mountedRoot, g_window);
 			if (g_shell && g_contentHost) ShowWindow(g_contentHost->hwnd, SW_HIDE);
 		}
 	}
-	tick();
+	if (!g_surface || !g_surface->closing()) tick();
 	return true;
 }
 
@@ -697,7 +718,17 @@ void layoutHostExtensions()
 
 LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
-	if (g_booted) {
+	// Theme state is also read by WM_SETTINGCHANGE and WM_PAINT. Keep it on
+	// the HWND owner, and pass only scalar values through the message queue.
+	if (g_surface && message == kSurfaceAppearance) {
+		gea::win32::setMainWindowAppearance(wParam == 1 ? "dark" : wParam == 2 ? "light" : "system");
+		return 0;
+	}
+	if (g_surface && message == kSurfaceBackground) {
+		gea::win32::setMainWindowBackground(Color::rgb(GetRValue(wParam), GetGValue(wParam), GetBValue(wParam), LOBYTE(lParam)));
+		return 0;
+	}
+	if (g_surface ? g_attached : g_booted) {
 		for (const auto *extension : hostExtensions()) {
 			LRESULT result = 0;
 			if (extension->window_message && extension->window_message(hwnd, message, wParam, lParam, &result)) return result;
@@ -727,6 +758,10 @@ LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 		}
 		break;
 	case WM_SIZE:
+		if (g_surface) {
+			g_surface->requestLayout();
+			return 0;
+		}
 		if (g_booted && wParam != SIZE_MINIMIZED) {
 			layoutNativeChrome();
 			layoutHostExtensions();
@@ -749,12 +784,14 @@ LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 	}
 	case WM_DPICHANGED: {
 		updateScale();
-		gea::win32::resetFontCaches();
+		if (!g_surface) gea::win32::resetFontCaches();
 		const RECT *suggested = reinterpret_cast<RECT *>(lParam);
 		SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left, suggested->bottom - suggested->top,
 		             SWP_NOZORDER | SWP_NOACTIVATE);
 		updateFrameInterval();
-		if (g_booted) {
+		if (g_surface) {
+			g_surface->requestLayout();
+		} else if (g_booted) {
 			layoutHostExtensions();
 			tick();
 		}
@@ -770,10 +807,16 @@ LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 		}
 		break;
 	case WM_CLOSE:
+		if (g_surface) {
+			g_surface->close();
+			ShowWindow(hwnd, SW_HIDE);
+			return 0;
+		}
 		DestroyWindow(hwnd);
 		return 0;
 	case WM_DESTROY:
-		g_running = false;
+		if (g_surface) g_surface->close();
+		else g_running = false;
 		PostQuitMessage(0);
 		return 0;
 	default:
@@ -812,6 +855,10 @@ void setMainWindowTitle(const std::wstring &title)
 
 void setMainWindowAppearance(const std::string &appearance)
 {
+	if (g_surface && g_window && GetCurrentThreadId() != GetWindowThreadProcessId(g_window, nullptr)) {
+		SendMessageW(g_window, kSurfaceAppearance, appearance == "dark" ? 1 : appearance == "light" ? 2 : 0, 0);
+		return;
+	}
 	g_config.appearance = appearance == "system" ? "" : appearance;
 	const bool dark = appearance == "dark" || (appearance != "light" && systemPrefersDark());
 	applyAppearance(dark);
@@ -821,6 +868,10 @@ void setMainWindowAppearance(const std::string &appearance)
 
 void setMainWindowBackground(Color color)
 {
+	if (g_surface && g_window && GetCurrentThreadId() != GetWindowThreadProcessId(g_window, nullptr)) {
+		SendMessageW(g_window, kSurfaceBackground, color.ref(), color.a);
+		return;
+	}
 	setWindowBackground(color);
 	if (g_contentHost) {
 		WidgetStyle style = g_contentHost->style;
@@ -858,32 +909,8 @@ void setNativeLayoutCallback(std::function<void(const RECT &)> callback)
 
 }  // namespace gea::win32
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
+static HWND createMainWindow(HINSTANCE instance)
 {
-	const std::wstring_view arguments(commandLine);
-	const auto command = arguments.substr(0, arguments.find_first_of(L" \t"));
-	if (command == L"--gea-prerender" || command == L"--gea-prerender-worker" ||
-	    command == L"--gea-prerender-video") {
-		gea::win32::registerFontDirectory(resourcesDirectory() + L"\\Fonts");
-		return gea::win32::runPrerender();
-	}
-
-	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-	// A console-attached parent (the build's --run, a terminal) sees stderr and
-	// stdout. A stream the parent redirected to a file or pipe (`2> log.txt`)
-	// already has a usable handle and is left alone; only a stream with no
-	// handle at all (the usual case for a windows-subsystem process) is
-	// pointed at the console.
-	if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-		auto redirected = [](DWORD which) {
-			HANDLE handle = GetStdHandle(which);
-			return handle && handle != INVALID_HANDLE_VALUE && GetFileType(handle) != FILE_TYPE_UNKNOWN;
-		};
-		FILE *stream = nullptr;
-		if (!redirected(STD_ERROR_HANDLE)) freopen_s(&stream, "CONOUT$", "w", stderr);
-		if (!redirected(STD_OUTPUT_HANDLE)) freopen_s(&stream, "CONOUT$", "w", stdout);
-	}
 	gea::win32::initializeWidgets(instance);
 	loadWindowConfig();
 
@@ -920,14 +947,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 	const int windowH = frame.bottom - frame.top;
 	g_window = CreateWindowExW(0, kMainClass, g_config.title.c_str(), style, std::max(0, (screenW - windowW) / 2), std::max(0, (screenH - windowH) / 2),
 	                           windowW, windowH, nullptr, nullptr, instance, nullptr);
-	if (!g_window) return 1;
+	if (!g_window) return nullptr;
 	updateScale();
 	applyAppearance(dark);
 	applyWindowChrome();
 	updateFrameInterval();
 
-	g_contentHost = gea::win32::createWidget(gea::win32::WidgetKind::View, g_window);
-	{
+	// The extension surface owns mouse hit testing and keyboard focus.
+	// Do not put an otherwise empty child HWND over it.
+	if (!gea::win32::surfaceOnly()) {
+		g_contentHost = gea::win32::createWidget(gea::win32::WidgetKind::View, g_window);
 		gea::win32::WidgetStyle hostStyle = g_contentHost->style;
 		hostStyle.background = background;
 		gea::win32::applyWidgetStyle(g_contentHost, hostStyle);
@@ -937,6 +966,48 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 
 	ShowWindow(g_window, SW_SHOW);
 	UpdateWindow(g_window);
+	if (g_surface && !attachHostExtensions()) {
+		DestroyWindow(g_window);
+		detachHostExtensions();
+		return nullptr;
+	}
+	return g_window;
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
+{
+	const std::wstring_view arguments(commandLine);
+	const auto command = arguments.substr(0, arguments.find_first_of(L" \t"));
+	if (command == L"--gea-prerender" || command == L"--gea-prerender-worker" ||
+	    command == L"--gea-prerender-video") {
+		gea::win32::registerFontDirectory(resourcesDirectory() + L"\\Fonts");
+		return gea::win32::runPrerender();
+	}
+
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	// A console-attached parent (the build's --run, a terminal) sees stderr and
+	// stdout. A stream the parent redirected to a file or pipe (`2> log.txt`)
+	// already has a usable handle and is left alone; only a stream with no
+	// handle at all (the usual case for a windows-subsystem process) is
+	// pointed at the console.
+	if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+		auto redirected = [](DWORD which) {
+			HANDLE handle = GetStdHandle(which);
+			return handle && handle != INVALID_HANDLE_VALUE && GetFileType(handle) != FILE_TYPE_UNKNOWN;
+		};
+		FILE *stream = nullptr;
+		if (!redirected(STD_ERROR_HANDLE)) freopen_s(&stream, "CONOUT$", "w", stderr);
+		if (!redirected(STD_OUTPUT_HANDLE)) freopen_s(&stream, "CONOUT$", "w", stdout);
+	}
+	std::unique_ptr<gea::win32::SurfaceThread> owner;
+	if (gea::win32::surfaceOnly()) {
+		owner = std::make_unique<gea::win32::SurfaceThread>();
+		g_surface = owner.get();
+		if (!owner->start([instance]() { return createMainWindow(instance); }, detachHostExtensions)) return 1;
+	} else if (!createMainWindow(instance)) {
+		return 1;
+	}
 	if (!boot()) return 1;
 
 	// Frame pacing: run a frame every refresh interval, waiting for input in
@@ -953,7 +1024,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 	auto nextFrame = std::chrono::steady_clock::now();
 	MSG message{};
 	bool firstFrameDone = false;  // tells a system shell this app is up
-	while (g_running) {
+	while (g_running && (!g_surface || !g_surface->closing())) {
 		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
 			if (message.message == WM_QUIT) {
 				g_running = false;
@@ -963,7 +1034,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 			TranslateMessage(&message);
 			DispatchMessageW(&message);
 		}
-		if (!g_running) break;
+		if (!g_running || (g_surface && g_surface->closing())) break;
+		if (g_surface && g_surface->takeLayout() && !IsIconic(g_window)) {
+			// Resize and DPI callbacks run on the same thread as the renderer.
+			layoutHostExtensions();
+			g_frameRequested = true;
+		}
 		// A system shell may ask this app to leave (like a closed window), or
 		// hold it off screen while another app is shown.
 		if (gea::host::system::wantsQuit()) break;
@@ -974,7 +1050,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 		// Presentation-paced frames: one after another, idle while minimized.
 		if (gea::win32::framePacing() == GEA_WIN32_FRAME_PACING_PRESENT) {
 			if (IsIconic(g_window)) {
-				WaitMessage();
+				if (g_surface) g_surface->waitForRestore();
+				else WaitMessage();
 				continue;
 			}
 			g_frameRequested = false;
@@ -987,8 +1064,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 			g_frameRequested = false;
 			tick();
 			firstFrameDone = true;
-			nextFrame = std::max(nextFrame + std::chrono::microseconds(g_frameIntervalUs), now - std::chrono::microseconds(g_frameIntervalUs));
-			if (nextFrame < now) nextFrame = now + std::chrono::microseconds(g_frameIntervalUs);
+			const std::chrono::microseconds interval(g_frameIntervalUs.load());
+			nextFrame = std::max(nextFrame + interval, now - interval);
+			if (nextFrame < now) nextFrame = now + interval;
 			continue;
 		}
 		const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(nextFrame - now).count();
@@ -1002,8 +1080,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 		}
 	}
 	if (frameTimer) CloseHandle(frameTimer);
-	for (const auto *extension : hostExtensions()) {
-		if (extension->detach) extension->detach();
+	if (owner) {
+		owner->stop();
+		g_surface = nullptr;
+	} else {
+		detachHostExtensions();
 	}
 	g_shell.reset();
 	gea::win32::Renderer::instance().teardown();
