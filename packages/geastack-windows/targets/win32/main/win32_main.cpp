@@ -14,6 +14,7 @@
 
 #include "win32_host_extensions.h"
 #include "win32_surface_thread.h"
+#include "win32_gpu_overlay.h"
 
 #include "app.h"
 #include "css/declarative.h"
@@ -98,6 +99,7 @@ HWND g_window = nullptr;
 // Set before the owner starts, unchanged until its message loop has joined.
 gea::win32::SurfaceThread *g_surface = nullptr;
 bool g_attached = false;
+gea::win32::GpuOverlay g_overlay;
 constexpr UINT kSurfaceAppearance = WM_APP + 0x71;
 constexpr UINT kSurfaceBackground = WM_APP + 0x72;
 gea::win32::Widget *g_contentHost = nullptr;
@@ -591,6 +593,8 @@ void tick()
 		}
 	}
 
+	if (g_surface && !g_surface->closing()) g_overlay.sync(g_window, computeContentArea());
+
 	// Persist localStorage writes made this frame (both views of it).
 	gea::host::Storage.flushPending();
 	if (gea_win32_runtime_storage_flush) gea_win32_runtime_storage_flush();
@@ -1081,6 +1085,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int)
 	}
 	if (frameTimer) CloseHandle(frameTimer);
 	if (owner) {
+		g_overlay.reset();
 		owner->stop();
 		g_surface = nullptr;
 	} else {

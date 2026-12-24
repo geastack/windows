@@ -155,14 +155,17 @@ HFONT fontForFamily(const std::wstring &family, int sizePx, int weight)
 	return createFont(family.empty() ? L"Segoe UI" : family, devicePixels(size), weight);
 }
 
+std::string fontFamilyForId(int fontId)
+{
+	FamilyRegistry &registry = familyRegistry();
+	std::scoped_lock guard(registry.lock);
+	if (fontId < 0 || static_cast<size_t>(fontId) >= registry.names.size()) return {};
+	return registry.names[static_cast<size_t>(fontId)];
+}
+
 HFONT fontForId(int fontId, int sizePx, int weight)
 {
-	std::string family;
-	{
-		FamilyRegistry &registry = familyRegistry();
-		std::scoped_lock guard(registry.lock);
-		if (fontId >= 0 && static_cast<size_t>(fontId) < registry.names.size()) family = registry.names[static_cast<size_t>(fontId)];
-	}
+	const auto family = fontFamilyForId(fontId);
 	return fontForFamily(faceForFamily(family), sizePx, weight);
 }
 
