@@ -1,6 +1,6 @@
 {
   "name": "@geastack/geatsc-plugin-windows-native",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "geatsc compiler plugin that lowers @geastack/windows SDK calls to the Win32 native bridge.",
   "license": "Apache-2.0",
   "repository": {
