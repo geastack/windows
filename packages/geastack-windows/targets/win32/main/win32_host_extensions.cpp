@@ -16,11 +16,18 @@ std::vector<const gea_win32_host_extension *> &hostExtensions()
 
 namespace {
 int g_framePacing = GEA_WIN32_FRAME_PACING_TIMER;
+bool g_surfaceOnly = false;
 }
 
 int framePacing() { return g_framePacing; }
+bool surfaceOnly() { return g_surfaceOnly; }
 
 }  // namespace gea::win32
+
+extern "C" void gea_win32_use_surface_only()
+{
+	gea::win32::g_surfaceOnly = true;
+}
 
 extern "C" void gea_win32_set_frame_pacing(int pacing)
 {

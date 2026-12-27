@@ -46,6 +46,11 @@ typedef struct gea_win32_host_extension {
 
 void gea_win32_register_host_extension(const gea_win32_host_extension *extension);
 
+// A program that owns the entire client area can keep a document for its
+// settings without creating a native widget tree above its drawing surface.
+// Call at extension registration, before the main window is created.
+void gea_win32_use_surface_only(void);
+
 // How the target paces its frames. TIMER, the default, runs one frame per
 // display refresh from a high-resolution timer and waits for input in between.
 // PRESENT runs frames back to back while the window is visible: for an

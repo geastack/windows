@@ -25,6 +25,7 @@ std::wstring faceForFamily(const std::string &family);
 int registerFontDirectory(const std::wstring &directory);
 // The framework family id for a CSS family name (creates one on first use).
 int familyIdFor(const std::string &family);
+std::string fontFamilyForId(int fontId);
 // Height in layout px of a line of `font` (ascent + descent).
 int fontLineHeight(HFONT font);
 // Measures `text` wrapped at `maxWidth` layout px (0 = unbounded).
