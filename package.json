@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "ci:setup": "npm --prefix packages/geastack-windows run build",
+    "ci:build": "npm run ci:setup && npm --prefix packages/geatsc-plugin-windows-native run build",
+    "ci:test": "npm --prefix packages/geatsc-plugin-windows-native test",
     "test": "for f in $(git ls-files | grep -E '(^|/)[^/]*\\.test\\.mjs$'); do echo \"==> $f\"; node \"$f\" || exit 1; done"
   },
   "description": "Native Windows build target (Win32 desktop) and Windows SDK bindings for geastack apps.",
