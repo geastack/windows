@@ -738,6 +738,38 @@ LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 			if (extension->window_message && extension->window_message(hwnd, message, wParam, lParam, &result)) return result;
 		}
 	}
+	// Presentation-paced apps draw straight into this HWND without a canvas
+	// child. Feed the same client-pixel cache as the canvas pointer handler.
+	static bool dragging = false;
+	if (gea::win32::framePacing() == GEA_WIN32_FRAME_PACING_PRESENT) {
+		switch (message) {
+		case WM_LBUTTONDOWN:
+		case WM_LBUTTONDBLCLK:
+			SetCapture(hwnd);
+			dragging = true;
+			gea_win32_touch_set_state(1, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+			return 0;
+		case WM_MOUSEMOVE:
+			if (dragging) gea_win32_touch_set_state(1, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+			break;
+		case WM_LBUTTONUP:
+			if (dragging) {
+				dragging = false;
+				gea_win32_touch_set_state(0, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+				if (GetCapture() == hwnd) ReleaseCapture();
+			}
+			break;
+		case WM_CANCELMODE:
+		case WM_CAPTURECHANGED:
+		case WM_KILLFOCUS:
+			if (dragging) {
+				dragging = false;
+				gea_win32_touch_set_state(0, 0, 0);
+				if (GetCapture() == hwnd) ReleaseCapture();
+			}
+			break;
+		}
+	}
 	switch (message) {
 	case WM_ERASEBKGND: {
 		RECT rect{};
