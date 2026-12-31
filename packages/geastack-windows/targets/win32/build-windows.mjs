@@ -513,6 +513,10 @@ if (nativeBridgeActive) {
   }
 }
 const declaredNativeSources = [...nativePackages.flatMap((entry) => entry.sources), ...appNativeSources]
+if (nativePackages.some(entry => entry.defines.GEA_USE_D3D12 === 1)) {
+  includeDirs.push(path.join(geaHost, 'gpu'))
+  declaredNativeSources.push(path.join(targetDir, 'd3d12', 'd3d12_host.cpp'))
+}
 for (const source of declaredNativeSources) {
   if (nativeSourceLanguage(source) === 'c') cSources.push(source)
   else cxxSources.push(source)

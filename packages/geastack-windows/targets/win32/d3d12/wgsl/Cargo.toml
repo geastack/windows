@@ -1,0 +1,20 @@
+[package]
+name = "gea-wgsl"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "WGSL front end of the Direct3D 12 WebGPU layer: WGSL to HLSL through naga, plus reflection."
+
+[lib]
+name = "gea_wgsl"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
