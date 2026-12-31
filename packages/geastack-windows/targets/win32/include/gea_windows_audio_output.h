@@ -68,3 +68,10 @@ struct GeaWindowsStereoMix {
     return true;
   }
 };
+
+// One persistent output per render callback.
+template<GeaWindowsPull render>
+inline bool gea_windows_open_stream(double rate, double threshold, double knee, double ratio, double attack, double release) {
+  static GeaWindowsStereoMix output;
+  return output.open(render, rate, threshold, knee, ratio, attack, release);
+}
