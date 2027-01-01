@@ -44,6 +44,7 @@ import {
 } from './native-packages.mjs'
 import { generatorIdentity, newestMtime } from './generation-inputs.mjs'
 
+import { webGPUProvider } from './webgpu/provider.mjs'
 const targetDir = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(targetDir, '../..')
 const args = process.argv.slice(2)
@@ -313,6 +314,8 @@ const extraPlugins = (process.env.GEA_EXTRA_GEATSC_PLUGINS ?? '')
   .split(path.delimiter)
   .filter(Boolean)
   .map((plugin) => path.resolve(plugin))
+const gpuPlugin = path.join(geaCore, 'scripts/webgpu.mts')
+if (fs.existsSync(gpuPlugin) && !extraPlugins.includes(gpuPlugin)) extraPlugins.push(gpuPlugin)
 if (windowsNative && windowsPlugin && !extraPlugins.some((plugin) => fs.realpathSync(path.dirname(plugin)).startsWith(fs.realpathSync(windowsPlugin)))) {
   extraPlugins.push(path.join(windowsPlugin, 'dist', 'index.js'))
 }
@@ -446,6 +449,7 @@ let nativePackages = []
 let runtimeProviders = []
 try {
   nativePackages = readNativePackages({ appDir, moduleGraphPath: path.join(generatedDir, 'module-graph', 'gea-module-graph.json') })
+  if (fs.existsSync(path.join(generatedDir, 'gea/webgpu/enabled'))) nativePackages.push(webGPUProvider(geaCore))
   runtimeProviders = resolveRuntimeProviders({ appDir, nativePackages, providers: windowsTargetConfig.providers })
 } catch (error) {
   if (error instanceof NativeBuildError) fail(error.message)
